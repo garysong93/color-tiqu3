@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>图片颜色提取器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .color-box {
+            transition: transform 0.2s;
+        }
+        .color-box:hover {
+            transform: scale(1.1);
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-purple-50 min-h-screen py-8 px-4">
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-4xl font-bold text-center mb-8 text-gray-800">图片颜色提取器</h1>
+        
+        <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
+            <div class="mb-4">
+                <label for="imageInput" class="block text-sm font-medium text-gray-700 mb-2">
+                    选择图片
+                </label>
+                <input 
+                    type="file" 
+                    id="imageInput" 
+                    accept="image/*" 
+                    class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                />
+            </div>
+            
+            <div id="imagePreview" class="hidden mb-4">
+                <img id="previewImg" class="max-w-full h-auto rounded-lg shadow-md mx-auto" alt="预览图片">
+            </div>
+        </div>
+
+        <div id="colorResults" class="hidden">
+            <div class="bg-white rounded-lg shadow-lg p-6">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-800">提取的颜色</h2>
+                
+                <div class="mb-6">
+                    <h3 class="text-lg font-medium mb-3 text-gray-700">主要颜色</h3>
+                    <div id="dominantColors" class="flex flex-wrap gap-4"></div>
+                </div>
+                
+                <div>
+                    <h3 class="text-lg font-medium mb-3 text-gray-700">调色板 (最多16色)</h3>
+                    <div id="colorPalette" class="flex flex-wrap gap-4"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const imageInput = document.getElementById('imageInput');
+        const imagePreview = document.getElementById('imagePreview');
+        const previewImg = document.getElementById('previewImg');
+        const colorResults = document.getElementById('colorResults');
+        const dominantColors = document.getElementById('dominantColors');
+        const colorPalette = document.getElementById('colorPalette');
+
+        imageInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    previewImg.src = event.target.result;
+                    imagePreview.classList.remove('hidden');
+                    extractColors(event.target.result);
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        function extractColors(imageSrc) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = function() {
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.width = img.width;
+                canvas.height = img.height;
+                ctx.drawImage(img, 0, 0);
+
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const pixels = imageData.data;
+                
+                // 提取主要颜色（使用简单采样）
+                const dominantColor = getDominantColor(pixels);
+                
+                // 提取调色板（使用量化算法）
+                const palette = extractPalette(pixels, 16);
+                
+                displayColors(dominantColor, palette);
+            };
+            img.src = imageSrc;
+        }
+
+        function getDominantColor(pixels) {
+            // 采样策略：每隔一定像素采样一次
+            const step = 10;
+            const colorCounts = {};
+            let maxCount = 0;
+            let dominantColor = null;
+
+            for (let i = 0; i < pixels.length; i += 4 * step) {
+                const r = pixels[i];
+                const g = pixels[i + 1];
+                const b = pixels[i + 2];
+                
+                // 量化颜色以减少计算量
+                const quantizedR = Math.floor(r / 32) * 32;
+                const quantizedG = Math.floor(g / 32) * 32;
+                const quantizedB = Math.floor(b / 32) * 32;
+                
+                const colorKey = `${quantizedR},${quantizedG},${quantizedB}`;
+                colorCounts[colorKey] = (colorCounts[colorKey] || 0) + 1;
+                
+                if (colorCounts[colorKey] > maxCount) {
+                    maxCount = colorCounts[colorKey];
+                    dominantColor = { r: quantizedR, g: quantizedG, b: quantizedB };
+                }
+            }
+
+            return dominantColor || { r: 128, g: 128, b: 128 };
+        }
+
+        function extractPalette(pixels, maxColors) {
+            // 使用中位切分算法简化版
+            const step = 5; // 采样步长
+            const colorMap = new Map();
+
+            // 采样像素
+            for (let i = 0; i < pixels.length; i += 4 * step) {
+                const r = pixels[i];
+                const g = pixels[i + 1];
+                const b = pixels[i + 2];
+                const a = pixels[i + 3];
+                
+                // 跳过透明或接近透明的像素
+                if (a < 128) continue;
+                
+                // 量化颜色
+                const quantizedR = Math.floor(r / 16) * 16;
+                const quantizedG = Math.floor(g / 16) * 16;
+                const quantizedB = Math.floor(b / 16) * 16;
+                
+                const colorKey = `${quantizedR},${quantizedG},${quantizedB}`;
+                const count = colorMap.get(colorKey) || 0;
+                colorMap.set(colorKey, count + 1);
+            }
+
+            // 转换为数组并按出现频率排序
+            const colors = Array.from(colorMap.entries())
+                .map(([key, count]) => {
+                    const [r, g, b] = key.split(',').map(Number);
+                    return { r, g, b, count };
+                })
+                .sort((a, b) => b.count - a.count)
+                .slice(0, maxColors);
+
+            return colors;
+        }
+
+        function displayColors(dominantColor, palette) {
+            // 清空之前的结果
+            dominantColors.innerHTML = '';
+            colorPalette.innerHTML = '';
+
+            // 显示主要颜色
+            const dominantHex = rgbToHex(dominantColor.r, dominantColor.g, dominantColor.b);
+            const dominantBox = createColorBox(dominantHex, dominantColor);
+            dominantColors.appendChild(dominantBox);
+
+            // 显示调色板
+            palette.forEach(color => {
+                const hex = rgbToHex(color.r, color.g, color.b);
+                const colorBox = createColorBox(hex, color);
+                colorPalette.appendChild(colorBox);
+            });
+
+            colorResults.classList.remove('hidden');
+        }
+
+        function createColorBox(hex, rgb) {
+            const box = document.createElement('div');
+            box.className = 'color-box bg-white rounded-lg shadow-md p-4 text-center min-w-[120px]';
+            box.innerHTML = `
+                <div class="w-20 h-20 rounded-lg mx-auto mb-2 shadow-inner" style="background-color: ${hex};"></div>
+                <div class="text-sm font-mono font-semibold text-gray-800 mb-1">${hex.toUpperCase()}</div>
+                <div class="text-xs text-gray-500">RGB(${rgb.r}, ${rgb.g}, ${rgb.b})</div>
+                <button 
+                    class="mt-2 px-3 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+                    onclick="copyToClipboard('${hex}')"
+                >
+                    复制
+                </button>
+            `;
+            return box;
+        }
+
+        function rgbToHex(r, g, b) {
+            return '#' + [r, g, b].map(x => {
+                const hex = x.toString(16);
+                return hex.length === 1 ? '0' + hex : hex;
+            }).join('');
+        }
+
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                alert('已复制到剪贴板: ' + text);
+            }).catch(err => {
+                console.error('复制失败:', err);
+            });
+        }
+    </script>
+</body>
+</html>
